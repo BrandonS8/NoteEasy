@@ -25,7 +25,11 @@ export default defineConfig(() => ({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-tauri/**", "**/dist/**"],
+      // The project lives on a network share (Z:), where native file
+      // watching crashes with "UNKNOWN: unknown error, watch". Poll instead.
+      usePolling: true,
+      interval: 300,
     },
   },
 }));

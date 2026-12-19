@@ -1,2 +1,13 @@
-[build]
-target-dir = "D:\\cargo-target\\NoteEasy"
+[env]
+# --- whisper.cpp build settings that matter for people downloading releases ---
+# Don't tune for *this* PC's CPU (would crash on older CPUs); target AVX2,
+# which practically every PC since ~2013 has.
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+# NoteEasy links the C runtime statically (no VC++ redistributable needed);
+# build whisper.cpp the same way so it links and needs no extra DLLs.
+CMAKE_MSVC_RUNTIME_LIBRARY = "MultiThreaded"
+CMAKE_POLICY_DEFAULT_CMP0091 = "NEW"

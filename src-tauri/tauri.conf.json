@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "NoteEasy",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "com.noteeasy.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,7 +17,8 @@
         "height": 640,
         "minWidth": 403,
         "minHeight": 180,
-        "decorations": false
+        "decorations": false,
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -36,7 +37,9 @@
     ],
     "fileAssociations": [
       {
-        "ext": ["nte"],
+        "ext": [
+          "nte"
+        ],
         "name": "NoteEasy Note",
         "description": "NoteEasy rich note",
         "mimeType": "application/x-noteeasy",
@@ -48,6 +51,15 @@
   "plugins": {
     "fs": {
       "requireLiteralLeadingDot": false
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYyNTEwRUZERTNFQTBFN0QKUldSOUR1cmovUTVSOHUrL2NzR3NHYmJ2M0t0aUhJN1JyS1lHYWl2VVVNNmllcldzU3BPSlR6NW8K",
+      "endpoints": [
+        "https://github.com/BrandonS8/NoteEasy/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

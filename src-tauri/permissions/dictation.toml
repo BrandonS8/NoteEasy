@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-start-dictation"
+description = "Allow NoteEasy's offline Whisper dictation (download model, start, stop)."
+commands.allow = ["dictation_model_ready", "dictation_download_model", "dictation_start", "dictation_stop"]

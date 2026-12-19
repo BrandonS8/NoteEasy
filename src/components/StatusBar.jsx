@@ -11,6 +11,7 @@ export default function StatusBar({
   characters = 0,
   words = 0,
   onZoomChange,
+  onCheckUpdates,
 }) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const zoomRef = useRef(null);
@@ -34,6 +35,14 @@ export default function StatusBar({
         <span className="status-sep">·</span>
         {characters.toLocaleString()} character{characters === 1 ? "" : "s"}
       </span>
+      <button
+        type="button"
+        className="status-zoom-btn"
+        title="Check GitHub for a newer version of NoteEasy"
+        onClick={() => onCheckUpdates?.()}
+      >
+        Check for updates
+      </button>
       <span>
         Ln {line}, Col {column}
       </span>

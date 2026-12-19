@@ -1437,3 +1437,125 @@ html.native-dialog-open * {
 .app.dark .swatch-btn.swatch-custom::after {
   box-shadow: 0 0 0 1px var(--bg-elevated);
 }
+
+/* Update banner (sits just above the status bar) */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+  background: #eaf3fc;
+  color: #1a1a1a;
+  border-top: 1px solid #b9d6f2;
+  flex-shrink: 0;
+}
+
+.update-banner.update-error {
+  background: #fdf0ef;
+  border-top-color: #f1c4c0;
+}
+
+.update-banner > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.update-btn {
+  appearance: none;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 3px;
+  border: 1px solid #adadad;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+}
+
+.update-btn.primary {
+  background: #0078d4;
+  border-color: #0078d4;
+  color: #fff;
+}
+
+.app.dark .update-banner {
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-top-color: var(--border);
+}
+
+.app.dark .update-btn:not(.primary) {
+  background: var(--bg);
+  border-color: var(--border);
+}
+
+/* Dictation strip (under the toolbar) */
+.dictation-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+  background: #fff4f4;
+  color: #1a1a1a;
+  border-bottom: 1px solid #f0caca;
+  flex-shrink: 0;
+}
+
+.dictation-bar.dictation-error {
+  background: #fdf0ef;
+}
+
+.dictation-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dictation-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d93025;
+  flex-shrink: 0;
+  animation: dictation-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dictation-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.dictation-dot.speaking {
+  animation: none;
+  opacity: 1;
+  box-shadow: 0 0 0 3px rgba(217, 48, 37, 0.25);
+}
+
+.dictation-progress {
+  flex: 0 0 140px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+
+.dictation-progress > span {
+  display: block;
+  height: 100%;
+  background: #0078d4;
+  transition: width 0.2s;
+}
+
+.fmt-btn.mic-btn.listening {
+  color: #d93025;
+}
+
+.app.dark .dictation-bar {
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-bottom-color: var(--border);
+}

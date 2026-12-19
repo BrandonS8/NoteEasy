@@ -8,6 +8,9 @@ import FormatToolbar, {
   openNativeColorPicker,
 } from "./components/FormatToolbar.jsx";
 import EditorContextMenu from "./components/EditorContextMenu.jsx";
+import UpdateBanner from "./components/UpdateBanner.jsx";
+import DictationBar from "./components/DictationBar.jsx";
+import { listen } from "@tauri-apps/api/event";
 import NotepadEditor from "./editor/NotepadEditor.jsx";
 import { invoke } from "@tauri-apps/api/core";
 import { createTab, titleFromPath, suggestedSaveName, htmlToPlainText, htmlHasRichFormatting } from "./state/tabs.js";
@@ -36,6 +39,15 @@ export default function App() {
   const [ready, setReady] = useState(false);
   const [wordWrap, setWordWrap] = useState(true);
   const [statusBar, setStatusBar] = useState(true);
+  const [updateCheckToken, setUpdateCheckToken] = useState(0);
+  const [dictating, setDictating] = useState(false);
+  const [dictActivity, setDictActivity] = useState("listening");
+  /** null, or { busy, progress } while the Whisper model needs downloading */
+  const [dictDownload, setDictDownload] = useState(null);
+  const [dictError, setDictError] = useState(null);
+  /** True while the user wants dictation on (used to auto-restart after long silences). */
+  const dictWantRef = useRef(false);
+  const toggleDictationRef = useRef(null);
   const [darkMode, setDarkMode] = useState(false);
   const [fontFamily, setFontFamily] = useState("Consolas");
   const [fontSize, setFontSize] = useState(16);
@@ -216,6 +228,93 @@ export default function App() {
     ready,
     persistSession,
   ]);
+
+  // ---- Dictation (offline Whisper; keeps listening while you use other apps)
+  const startDictation = useCallback(async () => {
+    if (!isTauri()) {
+      setDictError("Dictation only works in the NoteEasy app.");
+      return;
+    }
+    dictWantRef.current = true;
+    setDictError(null);
+    setDictActivity("starting");
+    setDictating(true);
+    try {
+      await invoke("dictation_start");
+    } catch (err) {
+      dictWantRef.current = false;
+      setDictating(false);
+      const msg = String(err?.message || err);
+      if (msg === "model-missing") setDictDownload({ busy: false, progress: 0 });
+      else setDictError(msg);
+    }
+  }, []);
+
+  const stopDictation = useCallback(async () => {
+    dictWantRef.current = false;
+    setDictating(false);
+    try {
+      await invoke("dictation_stop");
+    } catch (err) {
+      console.error("Stopping dictation failed", err);
+    }
+  }, []);
+
+  const downloadDictationModel = useCallback(async () => {
+    setDictDownload({ busy: true, progress: 0 });
+    try {
+      await invoke("dictation_download_model");
+      setDictDownload(null);
+      startDictation();
+    } catch (err) {
+      setDictDownload(null);
+      setDictError(String(err?.message || err));
+    }
+  }, [startDictation]);
+
+  toggleDictationRef.current = () => {
+    if (dictWantRef.current) stopDictation();
+    else startDictation();
+  };
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const offs = [];
+    let disposed = false;
+    const add = (p) =>
+      p.then((off) => (disposed ? off() : offs.push(off))).catch(() => {});
+    add(
+      listen("dictation-activity", (e) =>
+        setDictActivity(e.payload?.state || "listening"),
+      ),
+    );
+    add(
+      listen("dictation-result", (e) => {
+        const text = e.payload?.text;
+        if (text) editorRef.current?.insertDictation?.(text);
+      }),
+    );
+    add(
+      listen("dictation-download", (e) => {
+        const { received = 0, total = 0 } = e.payload || {};
+        setDictDownload({ busy: true, progress: total ? received / total : 0 });
+      }),
+    );
+    add(
+      listen("dictation-stopped", (e) => {
+        const reason = e.payload?.reason || "user";
+        const wanted = dictWantRef.current;
+        dictWantRef.current = false;
+        setDictating(false);
+        if (reason !== "user" && wanted) setDictError(reason);
+      }),
+    );
+    return () => {
+      disposed = true;
+      offs.forEach((off) => off());
+      invoke("dictation_stop").catch(() => {});
+    };
+  }, []);
 
   // Save on close
   useEffect(() => {
@@ -623,6 +722,9 @@ export default function App() {
         case "darkMode":
           setDarkMode((v) => !v);
           break;
+        case "dictate":
+          toggleDictationRef.current?.();
+          break;
         default:
           break;
       }
@@ -718,6 +820,7 @@ export default function App() {
         lastCustomHighlight={lastCustomHighlight}
         lastCustomTextColor={lastCustomTextColor}
         darkMode={darkMode}
+        dictating={dictating}
         findOpen={!!findMode}
         textColorInputRef={textColorInputRef}
         highlightColorInputRef={highlightColorInputRef}
@@ -775,6 +878,16 @@ export default function App() {
         }}
         status={findStatus}
       />
+      <DictationBar
+        listening={dictating}
+        activity={dictActivity}
+        error={dictError}
+        download={dictDownload}
+        onDownload={downloadDictationModel}
+        onCancelDownload={() => setDictDownload(null)}
+        onStop={stopDictation}
+        onDismiss={() => setDictError(null)}
+      />
       <NotepadEditor
         key={activeTab.id}
         ref={editorRef}
@@ -791,7 +904,15 @@ export default function App() {
         onActiveFormatsChange={onActiveFormatsChange}
         onContextMenu={(pos) => setCtxMenu(pos)}
       />
+      <UpdateBanner
+        manualCheckToken={updateCheckToken}
+        onBeforeInstall={async () => {
+          flushActiveHtml();
+          await persistSession();
+        }}
+      />
       <StatusBar
+        onCheckUpdates={() => setUpdateCheckToken((n) => n + 1)}
         line={line}
         column={column}
         zoom={zoom}

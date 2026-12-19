@@ -25,6 +25,8 @@ const MENUS = [
       { id: "paste", label: "Paste", accel: "Ctrl+V" },
       { id: "selectAll", label: "Select All", accel: "Ctrl+A" },
       { sep: true },
+      { id: "dictate", label: "Dictate" },
+      { sep: true },
       { id: "find", label: "Find", accel: "Ctrl+F" },
       { id: "replace", label: "Replace", accel: "Ctrl+H" },
     ],

@@ -19,6 +19,33 @@ export default function TabBar({
   const [menu, setMenu] = useState(null);
   const [maximized, setMaximized] = useState(false);
   const menuRef = useRef(null);
+  const barRef = useRef(null);
+  const scrollRef = useRef(null);
+
+  // Mouse wheel anywhere over the tab bar scrolls the tabs sideways
+  useEffect(() => {
+    const bar = barRef.current;
+    const strip = scrollRef.current;
+    if (!bar || !strip) return;
+    function onWheel(e) {
+      if (strip.scrollWidth <= strip.clientWidth) return;
+      // Touchpads send deltaX for sideways swipes; mouse wheels send deltaY
+      const delta =
+        Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (!delta) return;
+      e.preventDefault();
+      // deltaMode 1 = lines (some mice): convert to pixels
+      strip.scrollLeft += e.deltaMode === 1 ? delta * 40 : delta;
+    }
+    bar.addEventListener("wheel", onWheel, { passive: false });
+    return () => bar.removeEventListener("wheel", onWheel);
+  }, []);
+
+  // Keep the selected tab visible (e.g. after opening a new tab)
+  useEffect(() => {
+    const el = scrollRef.current?.querySelector(".tab.active");
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeId, tabs.length]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -113,9 +140,14 @@ export default function TabBar({
   }
 
   return (
-    <div className="titlebar tab-bar" role="tablist" data-tauri-drag-region>
+    <div
+      ref={barRef}
+      className="titlebar tab-bar"
+      role="tablist"
+      data-tauri-drag-region
+    >
       <div className="tab-strip">
-        <div className="tab-scroll">
+        <div className="tab-scroll" ref={scrollRef}>
           {tabs.map((tab) => (
             <div
               key={tab.id}

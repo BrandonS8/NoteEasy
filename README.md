@@ -50,9 +50,21 @@ Needs Windows 10/11 and [WebView2](https://developer.microsoft.com/microsoft-edg
 
 Windows may show an “Unknown publisher” / SmartScreen warning. The builds are not code-signed. If you downloaded them from this repo’s Releases page, choose More info → Run anyway.
 
+## Dictation
+
+Click the microphone in the toolbar and talk. It keeps listening while you use other apps. Say "new line" to start a new line.
+
+Speech is transcribed on your PC with [Whisper](https://github.com/ggerganov/whisper.cpp) (English), so audio is never sent online. The first use downloads a 148 MB speech model. Needs a CPU with AVX2.
+
+## Updates
+
+NoteEasy checks this repo's Releases when it starts, or when you click **Check for updates** in the status bar. Versions before 0.1.2 don't have the updater, so install 0.1.2 or later by hand once.
+
 ## Develop
 
-You need Node.js 18+, Rust ([rustup](https://rustup.rs/)), and WebView2.
+You need Node.js 18+, Rust ([rustup](https://rustup.rs/)), and WebView2. Dictation also needs the Visual Studio C++ build tools, [CMake](https://cmake.org/), and [LLVM/Clang](https://releases.llvm.org/) (set `LIBCLANG_PATH` to its `bin` folder if it isn't found).
+
+Settings for just your PC can go in `.cargo/config.toml` in the project root, which git ignores.
 
 ```bash
 npm install

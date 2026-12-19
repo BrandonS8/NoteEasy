@@ -1,7 +1,7 @@
 {
   "name": "noteeasy",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,10 +11,12 @@
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-fs": "^2",
+    "@tauri-apps/plugin-dialog": "~2.9",
+    "@tauri-apps/plugin-fs": "~2.8",
     "@tauri-apps/plugin-opener": "^2",
+    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-store": "^2",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@tiptap/extension-bold": "^3.31.3",
     "@tiptap/extension-bullet-list": "^3.31.3",
     "@tiptap/extension-color": "^3.31.3",

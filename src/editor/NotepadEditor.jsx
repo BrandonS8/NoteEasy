@@ -20,6 +20,7 @@ import {
 import { TextSelection } from "@tiptap/pm/state";
 import { StyledParagraph } from "./StyledParagraph.js";
 import { FontSize } from "./FontSize.js";
+import { ClipboardFix } from "./ClipboardFix.js";
 import { buildDocStylesCss, mergeDocStyles } from "../state/docStyles.js";
 import {
   applyStyleDefToParagraphs,
@@ -82,6 +83,7 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         multicolor: true,
         HTMLAttributes: { class: "nte-highlight" },
       }),
+      ClipboardFix,
     ],
     content: contentHtml || "<p></p>",
     editable,
@@ -161,9 +163,29 @@ const NotepadEditor = forwardRef(function NotepadEditor(
           "LI",
           "SPAN",
         ]);
-        doc.body.querySelectorAll("*").forEach((el) => {
-          if (!allowed.has(el.tagName)) el.replaceWith(...el.childNodes);
-        });
+        const blockLike = new Set([
+          "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE",
+          "PRE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "TR", "DT", "DD",
+        ]);
+        // Deepest first so nested blocks are handled before their parents.
+        // Block containers become paragraphs instead of being merged together.
+        Array.from(doc.body.querySelectorAll("*"))
+          .reverse()
+          .forEach((el) => {
+            if (allowed.has(el.tagName)) return;
+            const hasBlockChild = Array.from(el.children).some(
+              (c) => c.tagName === "P" || c.tagName === "UL" || c.tagName === "OL",
+            );
+            if (blockLike.has(el.tagName) && !hasBlockChild) {
+              const p = doc.createElement("p");
+              p.append(...el.childNodes);
+              el.replaceWith(p);
+            } else {
+              el.replaceWith(...el.childNodes);
+            }
+          });
+        // Word/Outlook sprinkle non-breaking spaces; make them normal spaces
+        doc.body.innerHTML = doc.body.innerHTML.replace(/&nbsp;/g, " ");
         return doc.body.innerHTML || "<p></p>";
       },
       handleKeyDown(_view, event) {
@@ -456,6 +478,41 @@ const NotepadEditor = forwardRef(function NotepadEditor(
       replaceAll: (query, replacement) =>
         replaceInEditor(editor, query, replacement, true),
       getLineCol: () => getLineCol(editor),
+      /**
+       * Insert dictated text at the caret without needing focus (dictation
+       * keeps running while you work in other apps). Saying "new line",
+       * "next line" or "new paragraph" starts a new line.
+       */
+      insertDictation: (raw) => {
+        if (!editor || editor.isDestroyed || !raw) return false;
+        const parts = String(raw).split(
+          /\s*\b(?:new ?line|next line|new paragraph)\b[.,!?]?\s*/i,
+        );
+        parts.forEach((part, i) => {
+          if (i > 0) {
+            if (!editor.commands.splitListItem("listItem")) {
+              editor.commands.splitBlock();
+            }
+          }
+          let text = part.trim();
+          if (!text) return;
+          const { state } = editor;
+          const { $from } = state.selection;
+          const before = $from.parent.textBetween(
+            0,
+            $from.parentOffset,
+            "\n",
+            "\n",
+          );
+          if (!before.trim() || /[.!?]\s*$/.test(before)) {
+            text = text.charAt(0).toUpperCase() + text.slice(1);
+          }
+          const space = before && !/\s$/.test(before) ? " " : "";
+          editor.view.dispatch(state.tr.insertText(space + text));
+        });
+        editor.view.dispatch(editor.state.tr.scrollIntoView());
+        return true;
+      },
     }),
     [editor, baseFontSize, docStyles],
   );

@@ -86,6 +86,7 @@ export default function FormatToolbar({
   lastCustomHighlight = "#c8e6c9",
   lastCustomTextColor = "#00897b",
   darkMode = false,
+  dictating = false,
   findOpen = false,
   textColorInputRef,
   highlightColorInputRef,
@@ -879,8 +880,19 @@ export default function FormatToolbar({
         )}
       </div>
 
-      {!compact && (
-        <div className="toolbar-side toolbar-right">
+      <div className="toolbar-side toolbar-right">
+        <button
+          type="button"
+          className={`fmt-btn mic-btn${dictating ? " active listening" : ""}`}
+          title={dictating ? "Stop dictation" : "Dictate (keeps listening while you use other apps)"}
+          aria-label={dictating ? "Stop dictation" : "Dictate"}
+          aria-pressed={dictating}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => onAction("dictate")}
+        >
+          <MicIcon />
+        </button>
+        {!compact && (
           <button
             type="button"
             className="fmt-btn theme-btn"
@@ -891,9 +903,18 @@ export default function FormatToolbar({
           >
             <MoonIcon filled={darkMode} />
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
+  );
+}
+
+function MicIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5M5.5 15h5" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
   );
 }
 
