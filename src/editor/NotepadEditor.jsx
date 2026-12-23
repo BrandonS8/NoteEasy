@@ -9,6 +9,17 @@ import BulletList from "@tiptap/extension-bullet-list";
 import OrderedList from "@tiptap/extension-ordered-list";
 import ListItem from "@tiptap/extension-list-item";
 import Highlight from "@tiptap/extension-highlight";
+import Underline from "@tiptap/extension-underline";
+import Code from "@tiptap/extension-code";
+import CodeBlock from "@tiptap/extension-code-block";
+import Blockquote from "@tiptap/extension-blockquote";
+import HorizontalRule from "@tiptap/extension-horizontal-rule";
+import Link from "@tiptap/extension-link";
+import Image from "@tiptap/extension-image";
+import { TaskList, TaskItem } from "@tiptap/extension-list";
+import { TableKit } from "@tiptap/extension-table";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { MarkdownShortcuts, SoftHardBreak } from "./MarkdownShortcuts.js";
 import { TextStyle } from "@tiptap/extension-text-style";
 import { Color } from "@tiptap/extension-color";
 import {
@@ -39,10 +50,15 @@ const NotepadEditor = forwardRef(function NotepadEditor(
     onActiveFormatsChange,
     onContextMenu,
     editable = true,
+    mode = "plain",
   },
   ref,
 ) {
   const applyingExternal = useRef(false);
+  /** "plain" (.txt), "rich" (untitled/.nte/.rtf), "markdown", or "source" (raw markdown). */
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const editorInstanceRef = useRef(null);
   const shellRef = useRef(null);
   const styleTagRef = useRef(null);
   const onContextMenuRef = useRef(onContextMenu);
@@ -83,17 +99,69 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         multicolor: true,
         HTMLAttributes: { class: "nte-highlight" },
       }),
-      ClipboardFix,
+      Underline,
+      Code,
+      CodeBlock.configure({ HTMLAttributes: { spellcheck: "false" } }),
+      Blockquote,
+      HorizontalRule,
+      SoftHardBreak,
+      Link.configure({
+        openOnClick: false,
+        autolink: mode !== "plain" && mode !== "source",
+        linkOnPaste: true,
+        defaultProtocol: "https",
+        HTMLAttributes: { rel: null, target: null },
+      }),
+      Image.configure({ inline: true, allowBase64: true }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      TableKit.configure({ table: { resizable: false } }),
+      MarkdownShortcuts.configure({
+        onHeading: (styleId) => {
+          queueMicrotask(() => {
+            const ed = editorInstanceRef.current;
+            if (!ed) return;
+            const def = mergeDocStyles(docStylesRef.current)[styleId];
+            applyStyleDefToParagraphs(ed, styleId, def, baseFontSizeRef.current, {
+              onlySelection: true,
+            });
+          });
+        },
+      }),
+      ClipboardFix.configure({ getMode: () => modeRef.current }),
     ],
     content: contentHtml || "<p></p>",
     editable,
+    // Raw markdown must stay raw text; plain .txt keeps the list shortcuts it always had.
+    enableInputRules:
+      mode === "source"
+        ? false
+        : mode === "plain"
+          ? ["bulletList", "orderedList", "bold", "italic", "strike", "highlight"]
+          : true,
+    enablePasteRules:
+      mode === "source"
+        ? false
+        : mode === "plain"
+          ? ["bold", "italic", "strike", "highlight"]
+          : true,
     immediatelyRender: false,
     editorProps: {
       attributes: {
-        class: "notepad-editor",
+        class: `notepad-editor${mode === "markdown" ? " md-doc" : ""}${mode === "source" ? " md-source" : ""}`,
         spellcheck: "false",
       },
       handleDOMEvents: {
+        click: (_view, event) => {
+          const a = event.target?.closest?.("a[href]");
+          if (!a) return false;
+          event.preventDefault();
+          if (event.ctrlKey || event.metaKey) {
+            const href = a.getAttribute("href");
+            if (/^(https?:|mailto:)/i.test(href)) openUrl(href).catch(() => {});
+          }
+          return false;
+        },
         contextmenu: (view, event) => {
           event.preventDefault();
           // Snapshot first — browsers / our own code used to collapse the range
@@ -147,7 +215,21 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         doc
           .querySelectorAll("script, style, meta, link")
           .forEach((n) => n.remove());
+        const richMode = modeRef.current === "rich" || modeRef.current === "markdown";
+        if (richMode) {
+          // Web/Word headings become NoteEasy heading styles
+          doc.body.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach((h) => {
+            const p = doc.createElement("p");
+            p.setAttribute("data-doc-style", `heading${Math.min(5, Number(h.tagName[1]))}`);
+            p.append(...h.childNodes);
+            h.replaceWith(p);
+          });
+        }
+        const richTags = richMode
+          ? ["U", "CODE", "PRE", "BLOCKQUOTE", "A", "HR", "IMG", "TABLE", "TBODY", "THEAD", "TR", "TH", "TD"]
+          : [];
         const allowed = new Set([
+          ...richTags,
           "P",
           "BR",
           "STRONG",
@@ -166,7 +248,7 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         const blockLike = new Set([
           "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE",
           "PRE", "SECTION", "ARTICLE", "HEADER", "FOOTER", "TR", "DT", "DD",
-        ]);
+        ].filter((t) => !allowed.has(t)));
         // Deepest first so nested blocks are handled before their parents.
         // Block containers become paragraphs instead of being merged together.
         Array.from(doc.body.querySelectorAll("*"))
@@ -255,6 +337,8 @@ const NotepadEditor = forwardRef(function NotepadEditor(
       styleTagRef.current = null;
     };
   }, []);
+
+  editorInstanceRef.current = editor;
 
   useImperativeHandle(
     ref,

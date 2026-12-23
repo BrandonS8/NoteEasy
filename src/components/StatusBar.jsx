@@ -12,6 +12,8 @@ export default function StatusBar({
   words = 0,
   onZoomChange,
   onCheckUpdates,
+  markdown = null,
+  onToggleMarkdown,
 }) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const zoomRef = useRef(null);
@@ -77,6 +79,16 @@ export default function StatusBar({
           </div>
         )}
       </div>
+      {markdown && (
+        <button
+          type="button"
+          className={`status-zoom-btn${markdown === "source" ? " active" : ""}`}
+          title="Switch between formatted view and raw markdown (Ctrl+Shift+M)"
+          onClick={() => onToggleMarkdown?.()}
+        >
+          {markdown === "source" ? "Markdown source" : "Markdown"}
+        </button>
+      )}
       <span>{encoding}</span>
     </div>
   );

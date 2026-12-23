@@ -1,6 +1,7 @@
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
-import { DOMSerializer, Slice, Fragment } from "@tiptap/pm/model";
+import { DOMSerializer, DOMParser as PMDOMParser, Slice, Fragment } from "@tiptap/pm/model";
+import { htmlToMarkdown, looksLikeMarkdown, markdownToHtml } from "../utils/markdown.js";
 
 /**
  * Makes copy/paste behave like a plain notepad:
@@ -9,9 +10,15 @@ import { DOMSerializer, Slice, Fragment } from "@tiptap/pm/model";
  * - HTML copy marks paragraphs with margin:0 so Word, Gmail, etc. don't add
  *   paragraph spacing between every line.
  * - Pasted plain text keeps each line (including blank lines) as one paragraph.
+ * - Markdown: copying from a .md file puts markdown on the plain-text
+ *   clipboard; pasting markdown text into a formatted note formats it.
  */
 export const ClipboardFix = Extension.create({
   name: "clipboardFix",
+
+  addOptions() {
+    return { getMode: () => "plain" };
+  },
 
   addProseMirrorPlugins() {
     const schema = this.editor.schema;
@@ -35,6 +42,7 @@ export const ClipboardFix = Extension.create({
       };
     }
     const clipboardSerializer = new DOMSerializer(nodes, base.marks);
+    const getMode = this.options.getMode;
 
     return [
       new Plugin({
@@ -42,9 +50,24 @@ export const ClipboardFix = Extension.create({
         props: {
           clipboardSerializer,
           clipboardTextSerializer(slice) {
+            if (getMode() === "markdown") {
+              const div = document.createElement("div");
+              div.appendChild(base.serializeFragment(slice.content));
+              return htmlToMarkdown(div.innerHTML, { trailingNewline: false });
+            }
             return slice.content.textBetween(0, slice.content.size, "\n", "\n");
           },
-          clipboardTextParser(text, _$context, _plain, view) {
+          clipboardTextParser(text, _$context, plain, view) {
+            const mode = getMode();
+            if (
+              !plain &&
+              (mode === "markdown" || mode === "rich") &&
+              looksLikeMarkdown(text)
+            ) {
+              const div = document.createElement("div");
+              div.innerHTML = markdownToHtml(text).html;
+              return PMDOMParser.fromSchema(view.state.schema).parseSlice(div);
+            }
             const lines = text.replace(/\r\n?/g, "\n").split("\n");
             const paragraph = view.state.schema.nodes.paragraph;
             const blocks = lines.map((line) =>

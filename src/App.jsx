@@ -13,7 +13,9 @@ import DictationBar from "./components/DictationBar.jsx";
 import { listen } from "@tauri-apps/api/event";
 import NotepadEditor from "./editor/NotepadEditor.jsx";
 import { invoke } from "@tauri-apps/api/core";
-import { createTab, titleFromPath, suggestedSaveName, htmlToPlainText, htmlHasRichFormatting } from "./state/tabs.js";
+import { createTab, titleFromPath, suggestedSaveName, htmlToPlainText, plainTextToHtml, htmlHasRichFormatting, isRichNotePath } from "./state/tabs.js";
+import { defaultMdMeta, htmlToMarkdown, isMarkdownPath, markdownToHtml } from "./utils/markdown.js";
+import { isRtfPath } from "./utils/rtf.js";
 import { mergeDocStyles, STYLE_IDS } from "./state/docStyles.js";
 import {
   captureWindowState,
@@ -27,6 +29,8 @@ import {
   pickOpenPath,
   pickSavePath,
   readDocument,
+  showInfo,
+  upgradeRestoredTab,
   writeDocument,
 } from "./utils/files.js";
 import { isTauri } from "./utils/tauri.js";
@@ -150,6 +154,9 @@ export default function App() {
         dirty: t.dirty,
         encoding: t.encoding,
         docStyles: t.docStyles,
+        mdMeta: t.mdMeta,
+        mdSource: t.mdSource,
+        eol: t.eol,
       })),
       activeId: activeIdRef.current,
       wordWrap: s.wordWrap,
@@ -176,7 +183,9 @@ export default function App() {
         if (cancelled) return;
         if (session) {
           if (session.tabs?.length) {
-            setTabs(session.tabs.map((t) => createTab(t)));
+            const restored = await Promise.all(session.tabs.map(upgradeRestoredTab));
+            if (cancelled) return;
+            setTabs(restored.map((t) => createTab(t)));
             setActiveId(session.activeId || session.tabs[0].id);
           }
           if (typeof session.wordWrap === "boolean")
@@ -378,22 +387,82 @@ export default function App() {
               htmlToPlainText(html)
             : htmlToPlainText(html);
         const rich = htmlHasRichFormatting(html);
-        const defaultName = suggestedSaveName(tab, plain, { rich });
-        filePath = await pickSavePath(defaultName, { preferRich: rich });
+        const prefer = isMarkdownPath(tab.path)
+          ? "markdown"
+          : isRtfPath(tab.path)
+            ? "rtf"
+            : rich
+              ? "rich"
+              : "plain";
+        let defaultName = suggestedSaveName(tab, plain, { rich });
+        if (!tab.path && prefer !== "rich" && prefer !== "plain") {
+          defaultName = defaultName.replace(/\.\w+$/, prefer === "rtf" ? ".rtf" : ".md");
+        }
+        filePath = await pickSavePath(defaultName, { prefer });
         if (!filePath) return false;
       }
 
-      await writeDocument(filePath, html, tab.docStyles);
+      // Source view only makes sense for markdown; leaving it on another format
+      // would save the raw markdown lines.
+      let saveHtml = html;
+      let mdSource = tab.mdSource && isMarkdownPath(filePath);
+      if (tab.mdSource && !mdSource) {
+        saveHtml = markdownToHtml(htmlToPlainText(html)).html;
+      }
+      // Unformatted text saved as .md for the first time is already markdown as
+      // typed: write it untouched, then show it formatted.
+      const becomesMarkdown = isMarkdownPath(filePath) && !tab.mdMeta;
+      const rawText = becomesMarkdown && !htmlHasRichFormatting(saveHtml);
+      await writeDocument(filePath, saveHtml, tab.docStyles, {
+        mdMeta: tab.mdMeta,
+        mdSource: mdSource || rawText,
+        fontFamily,
+        fontSize,
+        eol: tab.eol,
+      });
+      let mdMeta = isMarkdownPath(filePath) ? tab.mdMeta : null;
+      if (rawText) {
+        const parsed = markdownToHtml(htmlToPlainText(saveHtml));
+        saveHtml = parsed.html;
+        mdMeta = parsed.meta;
+      } else if (becomesMarkdown) {
+        mdMeta = defaultMdMeta();
+      }
       updateTab(tabId, {
         path: filePath,
         title: titleFromPath(filePath),
-        contentHtml: html,
+        contentHtml: saveHtml,
+        mdSource,
+        mdMeta,
+        encoding: isRtfPath(filePath) ? "RTF" : "UTF-8",
         dirty: false,
       });
       return true;
     },
-    [flushActiveHtml, updateTab],
+    [flushActiveHtml, updateTab, fontFamily, fontSize],
   );
+
+  /** Switch a markdown tab between formatted view and raw markdown text. */
+  const toggleMarkdownSource = useCallback(() => {
+    const html = flushActiveHtml();
+    const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
+    if (!tab || !isMarkdownPath(tab.path)) return;
+    if (tab.mdSource) {
+      const { html: rich, meta } = markdownToHtml(htmlToPlainText(html ?? tab.contentHtml));
+      updateTab(tab.id, { contentHtml: rich,
+        // The editor only holds \n lines; keep what the file on disk uses.
+        mdMeta: {
+          ...meta,
+          eol: tab.mdMeta?.eol ?? meta.eol,
+          trailingNewline: tab.mdMeta?.trailingNewline ?? true,
+        },
+        mdSource: false,
+      });
+    } else {
+      const md = htmlToMarkdown(html ?? tab.contentHtml, tab.mdMeta).replace(/\r\n/g, "\n").replace(/\n$/, "");
+      updateTab(tab.id, { contentHtml: plainTextToHtml(md), mdSource: true });
+    }
+  }, [flushActiveHtml, updateTab]);
 
   const closeTab = useCallback(
     async (tabId) => {
@@ -487,7 +556,13 @@ export default function App() {
       setActiveId(existing.id);
       return;
     }
-    const doc = await readDocument(filePath);
+    let doc;
+    try {
+      doc = await readDocument(filePath);
+    } catch (err) {
+      await showInfo(`Couldn't open ${titleFromPath(filePath)}.\n\n${err?.message || err}`);
+      return;
+    }
     const tab = createTab({
       title: titleFromPath(filePath),
       path: filePath,
@@ -495,6 +570,8 @@ export default function App() {
       dirty: false,
       encoding: doc.encoding,
       docStyles: doc.docStyles || undefined,
+      mdMeta: doc.mdMeta || null,
+      eol: doc.eol,
     });
     setTabs((prev) => {
       // Replace a single empty Untitled tab so double-click open feels clean
@@ -521,7 +598,8 @@ export default function App() {
   useEffect(() => {
     if (!ready || !isTauri()) return;
     let cancelled = false;
-    (async () => {
+    let unlisten = null;
+    const openPending = async () => {
       try {
         const paths = await invoke("take_startup_files");
         if (cancelled || !Array.isArray(paths) || !paths.length) return;
@@ -531,9 +609,19 @@ export default function App() {
       } catch (err) {
         console.error("Startup file open failed", err);
       }
-    })();
+    };
+    openPending();
+    // A second launch (right-click a file) hands its files to this window
+    listen("open-files", openPending).then((fn) => {
+      if (cancelled) fn();
+      else {
+        unlisten = fn;
+        openPending();
+      }
+    });
     return () => {
       cancelled = true;
+      unlisten?.();
     };
   }, [ready, openPath]);
 
@@ -725,11 +813,14 @@ export default function App() {
         case "dictate":
           toggleDictationRef.current?.();
           break;
+        case "markdownSource":
+          toggleMarkdownSource();
+          break;
         default:
           break;
       }
     },
-    [newTab, openFile, persistSession, saveTab, updateTab, lockHighlightUi],
+    [newTab, openFile, persistSession, saveTab, updateTab, lockHighlightUi, toggleMarkdownSource],
   );
 
   // Keyboard shortcuts
@@ -752,12 +843,15 @@ export default function App() {
       } else if (ctrl && key === "f") {
         e.preventDefault();
         handleAction("find");
-      } else if (ctrl && key === "h") {
+      } else if (ctrl && !e.shiftKey && key === "h") {
         e.preventDefault();
         handleAction("replace");
       } else if (ctrl && e.shiftKey && key === "h") {
         e.preventDefault();
         handleAction("highlight");
+      } else if (ctrl && e.shiftKey && key === "m") {
+        e.preventDefault();
+        handleAction("markdownSource");
       } else if (ctrl && key === "b") {
         e.preventDefault();
         handleAction("bold");
@@ -794,6 +888,14 @@ export default function App() {
   if (!ready || !activeTab) {
     return <div className={`app${darkMode ? " dark" : ""}`} />;
   }
+
+  const editorMode = isMarkdownPath(activeTab.path)
+    ? activeTab.mdSource
+      ? "source"
+      : "markdown"
+    : !activeTab.path || isRichNotePath(activeTab.path) || isRtfPath(activeTab.path)
+      ? "rich"
+      : "plain";
 
   return (
     <div className={`app${darkMode ? " dark" : ""}`}>
@@ -889,8 +991,9 @@ export default function App() {
         onDismiss={() => setDictError(null)}
       />
       <NotepadEditor
-        key={activeTab.id}
+        key={`${activeTab.id}:${editorMode}`}
         ref={editorRef}
+        mode={editorMode}
         contentHtml={activeTab.contentHtml}
         fontFamily={fontFamily}
         baseFontSize={displayFontSize}
@@ -917,6 +1020,14 @@ export default function App() {
         column={column}
         zoom={zoom}
         encoding={activeTab.encoding}
+        markdown={
+          isMarkdownPath(activeTab.path)
+            ? activeTab.mdSource
+              ? "source"
+              : "formatted"
+            : null
+        }
+        onToggleMarkdown={() => handleAction("markdownSource")}
         visible={statusBar}
         words={words}
         characters={characters}

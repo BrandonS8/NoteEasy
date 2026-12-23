@@ -12,6 +12,9 @@ export function createTab(partial = {}) {
     dirty: partial.dirty ?? false,
     encoding: partial.encoding ?? "UTF-8",
     docStyles: mergeDocStyles(partial.docStyles || createDefaultDocStyles()),
+    mdMeta: partial.mdMeta ?? null,
+    mdSource: partial.mdSource ?? false,
+    eol: partial.eol ?? "\n",
   };
 }
 
@@ -49,7 +52,7 @@ export function suggestedSaveName(tab, plainText, { rich = false } = {}) {
     sanitizeFileStem(firstLine) ||
     sanitizeFileStem(tab?.title) ||
     "Untitled";
-  if (/\.(txt|nte|text|log)$/i.test(stem)) return stem;
+  if (/\.(txt|nte|text|log|md|markdown|rtf)$/i.test(stem)) return stem;
   return `${stem}.${rich ? "nte" : "txt"}`;
 }
 
@@ -59,7 +62,7 @@ export function htmlHasRichFormatting(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   if (
     doc.querySelector(
-      "strong, b, em, i, s, del, strike, mark, ul, ol, li, h1, h2, h3, h4, h5, h6",
+      "strong, b, em, i, u, s, del, strike, mark, ul, ol, li, h1, h2, h3, h4, h5, h6, code, pre, blockquote, a, table, hr, img",
     )
   ) {
     return true;
@@ -78,11 +81,14 @@ export function htmlHasRichFormatting(html) {
 
 export function htmlToPlainText(html) {
   const doc = new DOMParser().parseFromString(html || "", "text/html");
-  const blocks = [...doc.body.querySelectorAll("p")];
+  for (const br of doc.body.querySelectorAll("br")) br.replaceWith("\n");
+  const blocks = [...doc.body.querySelectorAll("p, pre")].filter(
+    (el) => !el.parentElement?.closest("pre"),
+  );
   if (blocks.length === 0) {
     return doc.body.textContent || "";
   }
-  return blocks.map((p) => p.textContent ?? "").join("\n");
+  return blocks.map((p) => (p.textContent ?? "").replace(/\n$/, "")).join("\n");
 }
 
 export function plainTextToHtml(text) {

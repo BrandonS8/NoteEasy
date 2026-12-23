@@ -50,6 +50,16 @@ Needs Windows 10/11 and [WebView2](https://developer.microsoft.com/microsoft-edg
 
 Windows may show an “Unknown publisher” / SmartScreen warning. The builds are not code-signed. If you downloaded them from this repo’s Releases page, choose More info → Run anyway.
 
+## Markdown and rich text
+
+Open `.md` files and they show formatted: headings, bold/italic/strike, `==highlight==`, code, quotes, lists, checklists, tables, links and images. Saving writes markdown back in the file's own style (bullet character, `*` or `_`, line endings, front matter kept). Click **Markdown** in the status bar (or Ctrl+Shift+M) to see and edit the raw text.
+
+Markdown shortcuts work while typing in formatted notes: `# ` heading, `**bold**`, `` `code` ``, `> ` quote, `- [ ] ` checklist, ```` ``` ```` code block, `---` line. Pasting markdown text (from ChatGPT, GitHub, etc.) formats it. Copying from a `.md` file gives markdown to plain-text apps. Ctrl+click opens a link.
+
+`.rtf` files (WordPad, Word, TextEdit) open and save with bold, italic, underline, strike, sizes, colors, highlights and links.
+
+The installer adds **Open in NoteEasy** to the right-click menu for files (on Windows 11, look under **Show more options**). Files open as tabs in the window you already have.
+
 ## Dictation
 
 Click the microphone in the toolbar and talk. It keeps listening while you use other apps. Say "new line" to start a new line.
