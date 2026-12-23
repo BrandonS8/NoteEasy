@@ -2,6 +2,7 @@
 use std::sync::Mutex;
 use tauri::Manager;
 
+mod desktop;
 mod dictation;
 
 struct StartupFiles(Mutex<Vec<String>>);
@@ -69,6 +70,9 @@ pub fn run() {
         .manage(StartupFiles(Mutex::new(collect_files(std::env::args()))))
         .invoke_handler(tauri::generate_handler![
             take_startup_files,
+            desktop::file_stamp,
+            desktop::export_pdf,
+            desktop::spell_suggest,
             dictation::dictation_model_ready,
             dictation::dictation_download_model,
             dictation::dictation_start,
@@ -78,6 +82,8 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 // Force window/taskbar icon from the generated PNG (avoids stale embedded ico in dev).
                 let _ = window.set_icon(tauri::include_image!("icons/icon.png"));
+                #[cfg(windows)]
+                desktop::accept_file_drops(&window);
             }
             Ok(())
         })

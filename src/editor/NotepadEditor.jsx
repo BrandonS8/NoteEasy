@@ -15,7 +15,8 @@ import CodeBlock from "@tiptap/extension-code-block";
 import Blockquote from "@tiptap/extension-blockquote";
 import HorizontalRule from "@tiptap/extension-horizontal-rule";
 import Link from "@tiptap/extension-link";
-import Image from "@tiptap/extension-image";
+import { LocalImage } from "./LocalImage.js";
+import { normalizeLink } from "../utils/links.js";
 import { TaskList, TaskItem } from "@tiptap/extension-list";
 import { TableKit } from "@tiptap/extension-table";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -51,6 +52,8 @@ const NotepadEditor = forwardRef(function NotepadEditor(
     onContextMenu,
     editable = true,
     mode = "plain",
+    docPath = null,
+    spellCheck = false,
   },
   ref,
 ) {
@@ -58,6 +61,10 @@ const NotepadEditor = forwardRef(function NotepadEditor(
   /** "plain" (.txt), "rich" (untitled/.nte/.rtf), "markdown", or "source" (raw markdown). */
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const docPathRef = useRef(docPath);
+  docPathRef.current = docPath;
+  const spellCheckRef = useRef(spellCheck);
+  spellCheckRef.current = spellCheck;
   const editorInstanceRef = useRef(null);
   const shellRef = useRef(null);
   const styleTagRef = useRef(null);
@@ -112,7 +119,11 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         defaultProtocol: "https",
         HTMLAttributes: { rel: null, target: null },
       }),
-      Image.configure({ inline: true, allowBase64: true }),
+      LocalImage.configure({
+        inline: true,
+        allowBase64: true,
+        getDocPath: () => docPathRef.current,
+      }),
       TaskList,
       TaskItem.configure({ nested: true }),
       TableKit.configure({ table: { resizable: false } }),
@@ -147,10 +158,10 @@ const NotepadEditor = forwardRef(function NotepadEditor(
           : true,
     immediatelyRender: false,
     editorProps: {
-      attributes: {
+      attributes: () => ({
         class: `notepad-editor${mode === "markdown" ? " md-doc" : ""}${mode === "source" ? " md-source" : ""}`,
-        spellcheck: "false",
-      },
+        spellcheck: spellCheckRef.current ? "true" : "false",
+      }),
       handleDOMEvents: {
         click: (_view, event) => {
           const a = event.target?.closest?.("a[href]");
@@ -200,12 +211,19 @@ const NotepadEditor = forwardRef(function NotepadEditor(
             );
           }
 
+          // In a table or on a link, the menu acts where you clicked
+          const cell = event.target?.closest?.("td, th");
+          const onLink = !!event.target?.closest?.("a[href]");
+          const useClick = from === to && coords && (cell || onLink);
           onContextMenuRef.current?.({
             x: event.clientX,
             y: event.clientY,
             docStyle: style,
-            selectionFrom: from,
-            selectionTo: to,
+            selectionFrom: useClick ? coords.pos : from,
+            selectionTo: useClick ? coords.pos : to,
+            inTable: !!cell,
+            onLink,
+            word: from === to && coords ? wordAt(view.state.doc, coords.pos) : null,
           });
           return true;
         },
@@ -308,9 +326,21 @@ const NotepadEditor = forwardRef(function NotepadEditor(
     if (contentHtml == null) return;
     if (contentHtml === editor.getHTML()) return;
     applyingExternal.current = true;
+    const { from } = editor.state.selection;
+    const scrollTop = shellRef.current?.scrollTop ?? 0;
     editor.commands.setContent(contentHtml, { emitUpdate: false });
+    // The file was reloaded from disk: stay where the reader was
+    const { doc } = editor.state;
+    const near = TextSelection.near(doc.resolve(Math.min(from, doc.content.size)));
+    editor.view.dispatch(editor.state.tr.setSelection(near));
+    if (shellRef.current) shellRef.current.scrollTop = scrollTop;
     applyingExternal.current = false;
   }, [contentHtml, editor]);
+
+  // The attributes function above is re-read on any transaction
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) editor.view.dispatch(editor.state.tr);
+  }, [editor, spellCheck]);
 
   useEffect(() => {
     if (!editor) return;
@@ -375,6 +405,66 @@ const NotepadEditor = forwardRef(function NotepadEditor(
       },
       bulletList: () => editor?.chain().focus().toggleBulletList().run(),
       orderedList: () => editor?.chain().focus().toggleOrderedList().run(),
+      taskList: () => {
+        if (!editor) return false;
+        if (mode === "source") return insertLines(editor, ["- [ ] "]);
+        return editor.chain().focus().toggleTaskList().run();
+      },
+      insertTable: () => {
+        if (!editor) return false;
+        if (mode === "source") {
+          return insertLines(editor, [
+            "| Column 1 | Column 2 | Column 3 |",
+            "| --- | --- | --- |",
+            "|  |  |  |",
+            "|  |  |  |",
+          ]);
+        }
+        if (editor.isActive("table")) return false;
+        return editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+      },
+      /** op: addRowAfter | addColumnAfter | deleteRow | deleteColumn | deleteTable */
+      tableOp: (op) => editor?.chain().focus()[op]?.().run(),
+      getLink: () => editor?.getAttributes("link").href || "",
+      /** Link the selection, change the link at the caret, or insert a new one. */
+      setLink: (raw) => {
+        const href = normalizeLink(raw);
+        if (!editor || !href) return false;
+        const { from, to, empty } = editor.state.selection;
+        if (mode === "source") {
+          const text = empty ? href.replace(/^mailto:/, "") : editor.state.doc.textBetween(from, to, " ");
+          return editor.chain().focus().insertContent({ type: "text", text: `[${text}](${href})` }).run();
+        }
+        const probe = editor.can().setLink({ href });
+        if (!probe) return false;
+        if (editor.isActive("link")) {
+          return editor.chain().focus().extendMarkRange("link").setLink({ href }).run();
+        }
+        if (!empty) return editor.chain().focus().setLink({ href }).run();
+        return editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: "text",
+            text: String(raw).trim(),
+            marks: [{ type: "link", attrs: { href } }],
+          })
+          .unsetMark("link")
+          .run();
+      },
+      removeLink: () => editor?.chain().focus().extendMarkRange("link").unsetLink().run(),
+      replaceRange: ({ from, to, text }) => {
+        if (!editor) return;
+        editor.view.dispatch(editor.state.tr.insertText(text, from, to));
+        editor.view.focus();
+      },
+      getHeadings: () => (editor ? listHeadings(editor.state.doc) : []),
+      jumpToHeading: (index) => {
+        const h = editor && listHeadings(editor.state.doc)[index];
+        if (!h) return;
+        editor.chain().setTextSelection(h.pos + 1).focus(null, { scrollIntoView: false }).run();
+        editor.view.nodeDOM(h.pos)?.scrollIntoView?.({ block: "start" });
+      },
       highlight: (color = "#ffeb3b") => {
         if (!editor) return false;
         highlightTypingOffRef.current = false;
@@ -574,7 +664,10 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         );
         parts.forEach((part, i) => {
           if (i > 0) {
-            if (!editor.commands.splitListItem("listItem")) {
+            if (
+              !editor.commands.splitListItem("listItem") &&
+              !editor.commands.splitListItem("taskItem")
+            ) {
               editor.commands.splitBlock();
             }
           }
@@ -598,7 +691,7 @@ const NotepadEditor = forwardRef(function NotepadEditor(
         return true;
       },
     }),
-    [editor, baseFontSize, docStyles],
+    [editor, baseFontSize, docStyles, mode],
   );
 
   function focusEditor(e) {
@@ -621,6 +714,51 @@ const NotepadEditor = forwardRef(function NotepadEditor(
   );
 });
 
+/** Title and headings in order: [{ text, level, pos }] */
+function listHeadings(doc) {
+  const out = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name !== "paragraph") return !node.isTextblock;
+    const style = node.attrs.docStyle;
+    const level = style === "title" ? 1 : Number(/^heading(\d)$/.exec(style)?.[1]);
+    const text = node.textContent.trim();
+    if (level && text) out.push({ text, level, pos });
+    return false;
+  });
+  return out;
+}
+
+/** The word around a position, for spelling suggestions. */
+function wordAt(doc, pos) {
+  const $pos = doc.resolve(pos);
+  if (!$pos.parent.isTextblock || $pos.parent.type.spec.code) return null;
+  const text = $pos.parent.textBetween(0, $pos.parent.content.size, null, "\ufffc");
+  for (const m of text.matchAll(/[\p{L}\p{M}]+(?:['\u2019][\p{L}\p{M}]+)*/gu)) {
+    const end = m.index + m[0].length;
+    if (m.index <= $pos.parentOffset && $pos.parentOffset <= end) {
+      return { text: m[0], from: $pos.start() + m.index, to: $pos.start() + end };
+    }
+  }
+  return null;
+}
+
+/** Raw markdown lines at the caret, on their own lines. */
+function insertLines(editor, lines) {
+  const { $from } = editor.state.selection;
+  const paragraphs = lines.map((text) => ({
+    type: "paragraph",
+    content: text ? [{ type: "text", text }] : undefined,
+  }));
+  if ($from.parent.content.size === 0) {
+    return editor
+      .chain()
+      .focus()
+      .insertContentAt({ from: $from.before(), to: $from.after() }, paragraphs)
+      .run();
+  }
+  return editor.chain().focus().insertContentAt($from.after(), paragraphs).run();
+}
+
 function readFormats(editor, highlightTypingOff = false) {
   if (!editor) {
     return {
@@ -629,6 +767,7 @@ function readFormats(editor, highlightTypingOff = false) {
       strike: false,
       bulletList: false,
       orderedList: false,
+      taskList: false,
       highlight: false,
       highlightColor: null,
       textColor: null,
@@ -687,6 +826,7 @@ function readFormats(editor, highlightTypingOff = false) {
     strike: markOn("strike"),
     bulletList: editor.isActive("bulletList"),
     orderedList: editor.isActive("orderedList"),
+    taskList: editor.isActive("taskList"),
     highlight,
     highlightColor,
     textColor,
@@ -741,22 +881,25 @@ function findInEditor(editor, query, forward, fromStart) {
 function replaceInEditor(editor, query, replacement, all) {
   if (!editor || !query) return 0;
   if (all) {
-    const text = editor.getText({ blockSeparator: "\n" });
-    if (!text.toLowerCase().includes(query.toLowerCase())) return 0;
+    // Replace in place so headings, lists, tables and formatting stay
     const re = new RegExp(escapeRegExp(query), "gi");
-    const next = text.replace(re, replacement);
-    const html = next
-      .split("\n")
-      .map((line) => {
-        const escaped = line
-          .replace(/&/g, "&amp;")
-          .replace(/</g, "&lt;")
-          .replace(/>/g, "&gt;");
-        return `<p>${escaped || "<br>"}</p>`;
-      })
-      .join("");
-    editor.commands.setContent(html, { emitUpdate: true });
-    return 1;
+    const hits = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (!node.isTextblock) return true;
+      const text = node.textBetween(0, node.content.size, null, "\ufffc");
+      for (const m of text.matchAll(re)) {
+        hits.push({ from: pos + 1 + m.index, to: pos + 1 + m.index + m[0].length });
+      }
+      return false;
+    });
+    if (!hits.length) return 0;
+    const tr = editor.state.tr;
+    for (const { from, to } of hits.reverse()) {
+      if (replacement) tr.insertText(replacement, from, to);
+      else tr.delete(from, to);
+    }
+    editor.view.dispatch(tr);
+    return hits.length;
   }
   const { from, to } = editor.state.selection;
   const selected = editor.state.doc.textBetween(from, to, "\n", "\n");

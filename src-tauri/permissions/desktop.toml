@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-desktop"
+description = "Allow checking whether a file changed, exporting PDFs, and spelling suggestions."
+commands.allow = ["file_stamp", "export_pdf", "spell_suggest"]

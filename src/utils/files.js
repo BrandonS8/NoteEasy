@@ -1,4 +1,5 @@
 import { open, save, ask, message } from "@tauri-apps/plugin-dialog";
+import { invoke } from "@tauri-apps/api/core";
 import { readFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { htmlToMarkdown, isMarkdownPath, markdownToHtml } from "./markdown.js";
 import { decodeRtfBytes, htmlToRtf, isRtfPath, rtfToHtml } from "./rtf.js";
@@ -80,6 +81,32 @@ export async function pickSavePath(defaultPath, { prefer = "plain" } = {}) {
   }
 }
 
+/** kind: "pdf" | "html" */
+export async function pickExportPath(defaultPath, kind) {
+  await prepareForNativeDialog();
+  try {
+    return await save({
+      defaultPath,
+      filters: [
+        kind === "pdf"
+          ? { name: "PDF", extensions: ["pdf"] }
+          : { name: "Web page", extensions: ["html", "htm"] },
+      ],
+    });
+  } finally {
+    restoreAfterNativeDialog();
+  }
+}
+
+/** Changes whenever the file on disk does; null if the file can't be reached. */
+export async function fileStamp(filePath) {
+  try {
+    return await invoke("file_stamp", { path: filePath });
+  } catch {
+    return null;
+  }
+}
+
 /** Decode text the way Notepad does: BOM first, then UTF-8, then ANSI. */
 export function decodeText(bytes) {
   let encoding = "UTF-8";
@@ -104,7 +131,14 @@ export function decodeText(bytes) {
   return { text, encoding, eol: text.includes("\r\n") ? "\r\n" : "\n" };
 }
 
-export async function readDocument(filePath) {
+/** opts.source: give a markdown file as raw lines (source view). */
+export async function readDocument(filePath, opts = {}) {
+  // Stamp first: a change during the read then shows up as a newer stamp
+  const disk = await fileStamp(filePath);
+  return { ...(await parseDocument(filePath, opts)), disk };
+}
+
+async function parseDocument(filePath, { source = false }) {
   if (isRtfPath(filePath)) {
     const bytes = await readFile(filePath);
     return { contentHtml: rtfToHtml(decodeRtfBytes(bytes)), docStyles: null, encoding: "RTF" };
@@ -112,7 +146,12 @@ export async function readDocument(filePath) {
   const { text: raw, encoding, eol } = decodeText(await readFile(filePath));
   if (isMarkdownPath(filePath)) {
     const { html, meta } = markdownToHtml(raw);
-    return { contentHtml: html, docStyles: null, encoding, mdMeta: meta };
+    return {
+      contentHtml: source ? plainTextToHtml(raw.replace(/\r?\n$/, "")) : html,
+      docStyles: null,
+      encoding,
+      mdMeta: meta,
+    };
   }
   if (isRichNotePath(filePath)) {
     const trimmed = raw.trim();

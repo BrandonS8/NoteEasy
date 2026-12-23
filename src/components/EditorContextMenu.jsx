@@ -15,6 +15,11 @@ export default function EditorContextMenu({
   onCustomHighlight,
   selectionFrom,
   selectionTo,
+  spelling = null,
+  spellCheck = false,
+  inTable = false,
+  onLink = false,
+  canInsert = true,
 }) {
   const menuRef = useRef(null);
   const [pos, setPos] = useState({ left: x, top: y });
@@ -79,6 +84,28 @@ export default function EditorContextMenu({
         role="menu"
         onMouseDown={(e) => e.stopPropagation()}
       >
+        {spelling && (
+          <>
+            <div className="ctx-label">Spelling</div>
+            {spelling.suggestions.length === 0 && (
+              <div className="ctx-hint">No suggestions</div>
+            )}
+            {spelling.suggestions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                className="ctx-item ctx-suggestion"
+                onMouseDown={keep}
+                onClick={() =>
+                  go("replaceRange", { from: spelling.from, to: spelling.to, text: s })
+                }
+              >
+                {s}
+              </button>
+            ))}
+            <div className="menu-sep" />
+          </>
+        )}
         <button
           type="button"
           className={`ctx-item${active.bold ? " active" : ""}`}
@@ -103,6 +130,43 @@ export default function EditorContextMenu({
         >
           Strikethrough
         </button>
+        {canInsert && (
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("link")}>
+              {onLink ? "Edit link…" : "Link…"}
+            </button>
+        )}
+        <button
+          type="button"
+          role="menuitemcheckbox"
+          aria-checked={spellCheck}
+          className="ctx-item"
+          title="Underline misspelled words (F7)"
+          onMouseDown={keep}
+          onClick={() => go("spellCheck")}
+        >
+          {spellCheck ? "✓ " : ""}Check spelling
+        </button>
+        {canInsert && inTable && (
+          <>
+            <div className="menu-sep" />
+            <div className="ctx-label">Table</div>
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("tableOp", "addRowAfter")}>
+              Add row below
+            </button>
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("tableOp", "addColumnAfter")}>
+              Add column right
+            </button>
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("tableOp", "deleteRow")}>
+              Delete row
+            </button>
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("tableOp", "deleteColumn")}>
+              Delete column
+            </button>
+            <button type="button" className="ctx-item" onMouseDown={keep} onClick={() => go("tableOp", "deleteTable")}>
+              Delete table
+            </button>
+          </>
+        )}
 
         <div className="menu-sep" />
 

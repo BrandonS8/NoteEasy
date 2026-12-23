@@ -15,6 +15,10 @@ export function createTab(partial = {}) {
     mdMeta: partial.mdMeta ?? null,
     mdSource: partial.mdSource ?? false,
     eol: partial.eol ?? "\n",
+    /** Stamp of the file on disk when last read or written (see fileStamp). */
+    disk: partial.disk ?? null,
+    /** New stamp when another app changed the file under unsaved edits. */
+    diskConflict: null,
   };
 }
 

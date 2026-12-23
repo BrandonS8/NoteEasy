@@ -45,6 +45,7 @@
     "updater:default",
     "process:allow-restart",
     "allow-take-startup-files",
+    "allow-desktop",
     "allow-start-dictation"
   ]
 }

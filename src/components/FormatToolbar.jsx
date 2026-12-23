@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import StylePicker from "./StylePicker.jsx";
+import { titleFromPath } from "../state/tabs.js";
 
 const MAIN_HIGHLIGHTS = [
   { id: "yellow", color: "#ffeb3b", title: "Yellow" },
@@ -88,6 +89,8 @@ export default function FormatToolbar({
   darkMode = false,
   dictating = false,
   findOpen = false,
+  canInsert = true,
+  recentFiles = [],
   textColorInputRef,
   highlightColorInputRef,
 }) {
@@ -311,7 +314,7 @@ export default function FormatToolbar({
             <button
               type="button"
               className="fmt-btn custom-pick"
-              title="Save options"
+              title="File menu: recent files, export"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => toggle("save")}
             >
@@ -324,9 +327,19 @@ export default function FormatToolbar({
                 type="button"
                 className="tb-menu-item"
                 onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("open")}
+              >
+                <span>Open…</span>
+                <span className="accel">Ctrl+O</span>
+              </button>
+              <button
+                type="button"
+                className="tb-menu-item"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick("save")}
               >
-                Save
+                <span>Save</span>
+                <span className="accel">Ctrl+S</span>
               </button>
               <button
                 type="button"
@@ -334,8 +347,55 @@ export default function FormatToolbar({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => pick("saveAs")}
               >
-                Save As…
+                <span>Save As…</span>
+                <span className="accel">Ctrl+Shift+S</span>
               </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="tb-menu-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("exportPdf")}
+              >
+                Export as PDF…
+              </button>
+              <button
+                type="button"
+                className="tb-menu-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("exportHtml")}
+              >
+                Export as web page…
+              </button>
+              {recentFiles.length > 0 && (
+                <>
+                  <div className="menu-sep" />
+                  <div className="ctx-label">Recent</div>
+                  {recentFiles.map((path) => (
+                    <button
+                      key={path}
+                      type="button"
+                      className="tb-menu-item recent-item"
+                      title={path}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        onAction("openRecent", path);
+                        setOpenMenu(null);
+                      }}
+                    >
+                      <span>{titleFromPath(path)}</span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="tb-menu-item recent-clear"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pick("clearRecent")}
+                  >
+                    Clear recent files
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
@@ -396,8 +456,8 @@ export default function FormatToolbar({
         <div className="tb-dropdown">
           <button
             type="button"
-            className={`fmt-btn split-btn${a.bulletList || a.orderedList ? " active" : ""}`}
-            title="Lists"
+            className={`fmt-btn split-btn${a.bulletList || a.orderedList || a.taskList ? " active" : ""}`}
+            title="Lists, table, link"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => toggle("list")}
           >
@@ -422,6 +482,36 @@ export default function FormatToolbar({
               >
                 Numbered list
               </button>
+              {canInsert && (
+                <>
+              <button
+                type="button"
+                className={`tb-menu-item${a.taskList ? " active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("taskList")}
+              >
+                Checklist
+              </button>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="tb-menu-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("insertTable")}
+              >
+                Table
+              </button>
+              <button
+                type="button"
+                className="tb-menu-item"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => pick("link")}
+              >
+                <span>Link…</span>
+                <span className="accel">Ctrl+K</span>
+              </button>
+                </>
+              )}
             </div>
           )}
         </div>

@@ -1,6 +1,6 @@
 [package]
 name = "noteeasy"
-version = "0.1.3"
+version = "0.1.4"
 description = "Simple Windows notepad with text highlighting"
 authors = ["you"]
 edition = "2021"
@@ -27,6 +27,11 @@ tauri-plugin-single-instance = "2"
 whisper-rs = "0.16"
 cpal = "0.18"
 reqwest = { version = "0.13", default-features = false }
+
+# PDF export, dropped-file paths, spelling suggestions (same versions tauri uses)
+[target."cfg(windows)".dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Globalization", "Win32_System_Com"] }
 
 # whisper.cpp is unusably slow unoptimized; build it (and audio code) fast
 # even in dev. These only compile once, so dev rebuilds stay quick.

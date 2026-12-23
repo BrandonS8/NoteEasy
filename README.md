@@ -10,6 +10,12 @@ I just wanted highlighting in the regular notepad app. So I made my own notepad 
 - Highlight colors (yellow, blue, pink, or pick your own)
 - Bold, italic, strikethrough, font color, lists, and paragraph styles
 - Find and replace
+- Links (Ctrl+K), tables and checklists from the list button; right-click a table to add or delete rows and columns
+- Recent files and export to PDF or web page, in the menu next to Save
+- Outline of headings to jump around long notes (Ctrl+Shift+O)
+- Spell check with suggestions on right-click (F7 turns it on or off)
+- Drag files onto the window to open them
+- Files changed by another app reload by themselves, or ask first if you have unsaved edits
 - Dark mode (remembered between sessions)
 - Toolbar that packs into an overflow menu when the window is narrow
 - Save as `.nte` (keeps formatting) or plain `.txt`
@@ -54,7 +60,7 @@ Windows may show an “Unknown publisher” / SmartScreen warning. The builds ar
 
 Open `.md` files and they show formatted: headings, bold/italic/strike, `==highlight==`, code, quotes, lists, checklists, tables, links and images. Saving writes markdown back in the file's own style (bullet character, `*` or `_`, line endings, front matter kept). Click **Markdown** in the status bar (or Ctrl+Shift+M) to see and edit the raw text.
 
-Markdown shortcuts work while typing in formatted notes: `# ` heading, `**bold**`, `` `code` ``, `> ` quote, `- [ ] ` checklist, ```` ``` ```` code block, `---` line. Pasting markdown text (from ChatGPT, GitHub, etc.) formats it. Copying from a `.md` file gives markdown to plain-text apps. Ctrl+click opens a link.
+Markdown shortcuts work while typing in formatted notes: `# ` heading, `**bold**`, `` `code` ``, `> ` quote, `- [ ] ` checklist, ```` ``` ```` code block, `---` line. Pasting markdown text (from ChatGPT, GitHub, etc.) formats it. Copying from a `.md` file gives markdown to plain-text apps. Ctrl+click opens a link. Pictures stored next to the file show in the note.
 
 `.rtf` files (WordPad, Word, TextEdit) open and save with bold, italic, underline, strike, sizes, colors, highlights and links.
 

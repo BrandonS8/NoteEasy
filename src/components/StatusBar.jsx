@@ -14,6 +14,8 @@ export default function StatusBar({
   onCheckUpdates,
   markdown = null,
   onToggleMarkdown,
+  outline = null,
+  onToggleOutline,
 }) {
   const [zoomOpen, setZoomOpen] = useState(false);
   const zoomRef = useRef(null);
@@ -34,8 +36,10 @@ export default function StatusBar({
     <div className="status-bar">
       <span className="status-left">
         {words.toLocaleString()} word{words === 1 ? "" : "s"}
-        <span className="status-sep">·</span>
-        {characters.toLocaleString()} character{characters === 1 ? "" : "s"}
+        <span className="status-wide">
+          <span className="status-sep">·</span>
+          {characters.toLocaleString()} character{characters === 1 ? "" : "s"}
+        </span>
       </span>
       <button
         type="button"
@@ -43,7 +47,7 @@ export default function StatusBar({
         title="Check GitHub for a newer version of NoteEasy"
         onClick={() => onCheckUpdates?.()}
       >
-        Check for updates
+        <span className="status-wide">Check for </span>updates
       </button>
       <span>
         Ln {line}, Col {column}
@@ -79,6 +83,17 @@ export default function StatusBar({
           </div>
         )}
       </div>
+      {outline && (
+        <button
+          type="button"
+          className={`status-zoom-btn${outline === "open" ? " active" : ""}`}
+          title="Show headings (Ctrl+Shift+O)"
+          aria-pressed={outline === "open"}
+          onClick={() => onToggleOutline?.()}
+        >
+          Outline
+        </button>
+      )}
       {markdown && (
         <button
           type="button"
@@ -89,7 +104,7 @@ export default function StatusBar({
           {markdown === "source" ? "Markdown source" : "Markdown"}
         </button>
       )}
-      <span>{encoding}</span>
+      <span className="status-wide">{encoding}</span>
     </div>
   );
 }

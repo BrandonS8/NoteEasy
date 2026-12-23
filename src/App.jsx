@@ -10,6 +10,11 @@ import FormatToolbar, {
 import EditorContextMenu from "./components/EditorContextMenu.jsx";
 import UpdateBanner from "./components/UpdateBanner.jsx";
 import DictationBar from "./components/DictationBar.jsx";
+import LinkBar from "./components/LinkBar.jsx";
+import NoticeBar from "./components/NoticeBar.jsx";
+import Outline from "./components/Outline.jsx";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { exportHtml, exportPdf } from "./utils/exportDoc.js";
 import { listen } from "@tauri-apps/api/event";
 import NotepadEditor from "./editor/NotepadEditor.jsx";
 import { invoke } from "@tauri-apps/api/core";
@@ -26,6 +31,8 @@ import {
 } from "./state/session.js";
 import {
   confirmDiscard,
+  fileStamp,
+  pickExportPath,
   pickOpenPath,
   pickSavePath,
   readDocument,
@@ -34,6 +41,9 @@ import {
   writeDocument,
 } from "./utils/files.js";
 import { isTauri } from "./utils/tauri.js";
+
+const MAX_RECENT = 10;
+const samePath = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 export default function App() {
   const initialTab = useRef(null);
@@ -69,6 +79,19 @@ export default function App() {
   const [ctxMenu, setCtxMenu] = useState(null);
   const [lastCustomHighlight, setLastCustomHighlight] = useState("#c8e6c9");
   const [lastCustomTextColor, setLastCustomTextColor] = useState("#00897b");
+
+  const [recentFiles, setRecentFiles] = useState([]);
+  const [spellCheck, setSpellCheck] = useState(false);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [headings, setHeadings] = useState([]);
+  /** null, or { href, error } while the link bar is open */
+  const [linkEdit, setLinkEdit] = useState(null);
+  /** null, or { text, actions } for the message bar */
+  const [notice, setNotice] = useState(null);
+  const [fileDrag, setFileDrag] = useState(false);
+  /** Counts saves starting and ending, so disk checks ignore our own writes. */
+  const saveSeqRef = useRef({ busy: 0, seq: 0 });
+  const checkingDiskRef = useRef(false);
 
   const editorRef = useRef(null);
   const textColorInputRef = useRef(null);
@@ -117,6 +140,9 @@ export default function App() {
     zoom,
     lastCustomHighlight,
     lastCustomTextColor,
+    recentFiles,
+    spellCheck,
+    outlineOpen,
   };
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? tabs[0];
@@ -157,6 +183,7 @@ export default function App() {
         mdMeta: t.mdMeta,
         mdSource: t.mdSource,
         eol: t.eol,
+        disk: t.disk,
       })),
       activeId: activeIdRef.current,
       wordWrap: s.wordWrap,
@@ -167,6 +194,9 @@ export default function App() {
       zoom: s.zoom,
       lastCustomHighlight: s.lastCustomHighlight,
       lastCustomTextColor: s.lastCustomTextColor,
+      recentFiles: s.recentFiles,
+      spellCheck: s.spellCheck,
+      outlineOpen: s.outlineOpen,
       window,
     });
   }, []);
@@ -201,6 +231,10 @@ export default function App() {
             setLastCustomHighlight(session.lastCustomHighlight);
           if (session.lastCustomTextColor)
             setLastCustomTextColor(session.lastCustomTextColor);
+          if (Array.isArray(session.recentFiles))
+            setRecentFiles(session.recentFiles);
+          setSpellCheck(session.spellCheck === true);
+          setOutlineOpen(session.outlineOpen === true);
           if (isTauri()) await restoreWindowState(session.window);
         }
         if (isTauri()) await ensureWindowVisible();
@@ -234,6 +268,9 @@ export default function App() {
     zoom,
     lastCustomHighlight,
     lastCustomTextColor,
+    recentFiles,
+    spellCheck,
+    outlineOpen,
     ready,
     persistSession,
   ]);
@@ -368,6 +405,12 @@ export default function App() {
       ?.contentHtml;
   }, [updateTab]);
 
+  const addRecent = useCallback((filePath) => {
+    setRecentFiles((prev) =>
+      [filePath, ...prev.filter((p) => !samePath(p, filePath))].slice(0, MAX_RECENT),
+    );
+  }, []);
+
   const saveTab = useCallback(
     async (tabId, { saveAs = false } = {}) => {
       flushActiveHtml();
@@ -413,13 +456,33 @@ export default function App() {
       // typed: write it untouched, then show it formatted.
       const becomesMarkdown = isMarkdownPath(filePath) && !tab.mdMeta;
       const rawText = becomesMarkdown && !htmlHasRichFormatting(saveHtml);
-      await writeDocument(filePath, saveHtml, tab.docStyles, {
-        mdMeta: tab.mdMeta,
-        mdSource: mdSource || rawText,
-        fontFamily,
-        fontSize,
-        eol: tab.eol,
-      });
+      const saves = saveSeqRef.current;
+      saves.busy++;
+      saves.seq++;
+      let disk = null;
+      try {
+        await writeDocument(filePath, saveHtml, tab.docStyles, {
+          mdMeta: tab.mdMeta,
+          mdSource: mdSource || rawText,
+          fontFamily,
+          fontSize,
+          eol: tab.eol,
+        });
+        disk = await fileStamp(filePath);
+      } catch (err) {
+        await showInfo(`Couldn't save ${titleFromPath(filePath)}.\n\n${err?.message || err}`);
+        return false;
+      } finally {
+        saves.busy--;
+        saves.seq++;
+      }
+      addRecent(filePath);
+      // Anything typed while the file was being written stays, still unsaved
+      const live =
+        tabId === activeIdRef.current
+          ? editorRef.current?.getHTML?.()
+          : tabsRef.current.find((t) => t.id === tabId)?.contentHtml;
+      const typedMeanwhile = saveHtml === html && live != null && live !== html;
       let mdMeta = isMarkdownPath(filePath) ? tab.mdMeta : null;
       if (rawText) {
         const parsed = markdownToHtml(htmlToPlainText(saveHtml));
@@ -431,15 +494,17 @@ export default function App() {
       updateTab(tabId, {
         path: filePath,
         title: titleFromPath(filePath),
-        contentHtml: saveHtml,
+        contentHtml: typedMeanwhile ? live : saveHtml,
         mdSource,
         mdMeta,
         encoding: isRtfPath(filePath) ? "RTF" : "UTF-8",
-        dirty: false,
+        dirty: typedMeanwhile,
+        disk,
+        diskConflict: null,
       });
       return true;
     },
-    [flushActiveHtml, updateTab, fontFamily, fontSize],
+    [flushActiveHtml, updateTab, addRecent, fontFamily, fontSize],
   );
 
   /** Switch a markdown tab between formatted view and raw markdown text. */
@@ -550,19 +615,22 @@ export default function App() {
   }, [flushActiveHtml, saveTab]);
 
   const openPath = useCallback(async (filePath) => {
-    if (!filePath) return;
-    const existing = tabsRef.current.find((t) => t.path === filePath);
+    if (!filePath) return false;
+    const existing = tabsRef.current.find((t) => samePath(t.path, filePath));
     if (existing) {
+      if (existing.id !== activeIdRef.current) flushActiveHtml();
       setActiveId(existing.id);
-      return;
+      addRecent(existing.path);
+      return true;
     }
     let doc;
     try {
       doc = await readDocument(filePath);
     } catch (err) {
       await showInfo(`Couldn't open ${titleFromPath(filePath)}.\n\n${err?.message || err}`);
-      return;
+      return false;
     }
+    addRecent(filePath);
     const tab = createTab({
       title: titleFromPath(filePath),
       path: filePath,
@@ -572,6 +640,7 @@ export default function App() {
       docStyles: doc.docStyles || undefined,
       mdMeta: doc.mdMeta || null,
       eol: doc.eol,
+      disk: doc.disk,
     });
     setTabs((prev) => {
       // Replace a single empty Untitled tab so double-click open feels clean
@@ -586,6 +655,203 @@ export default function App() {
       return [...prev, tab];
     });
     setActiveId(tab.id);
+    return true;
+  }, [addRecent, flushActiveHtml]);
+
+  // ---- Files changed by another app: clean tabs reload, edited tabs ask
+  const reloadTab = useCallback(
+    async (id, { force = false } = {}) => {
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (!tab?.path) return;
+      const { seq } = saveSeqRef.current;
+      let doc;
+      try {
+        doc = await readDocument(tab.path, { source: tab.mdSource });
+      } catch (err) {
+        if (force) {
+          await showInfo(`Couldn't reload ${tab.title}.\n\n${err?.message || err}`);
+        }
+        return;
+      }
+      // Still being written: the next check picks up the finished file
+      if (!force && (await fileStamp(tab.path)) !== doc.disk) return;
+      const now = tabsRef.current.find((t) => t.id === id);
+      if (
+        !now ||
+        now.path !== tab.path ||
+        now.mdSource !== tab.mdSource ||
+        saveSeqRef.current.seq !== seq ||
+        (now.dirty && !force)
+      ) {
+        return;
+      }
+      updateTab(id, {
+        contentHtml: doc.contentHtml,
+        mdMeta: doc.mdMeta || null,
+        encoding: doc.encoding,
+        eol: doc.eol ?? now.eol,
+        ...(doc.docStyles ? { docStyles: mergeDocStyles(doc.docStyles) } : {}),
+        dirty: false,
+        disk: doc.disk,
+        diskConflict: null,
+      });
+    },
+    [updateTab],
+  );
+
+  const checkDisk = useCallback(
+    async ({ all = false } = {}) => {
+      if (checkingDiskRef.current || saveSeqRef.current.busy) return;
+      checkingDiskRef.current = true;
+      try {
+        const list = tabsRef.current.filter(
+          (t) => t.path && (all || t.id === activeIdRef.current),
+        );
+        for (const { id, path } of list) {
+          const { seq } = saveSeqRef.current;
+          const stamp = await fileStamp(path);
+          const tab = tabsRef.current.find((t) => t.id === id);
+          // null: deleted, renamed or offline. Keep the tab as it is.
+          if (!stamp || !tab || tab.path !== path || saveSeqRef.current.seq !== seq) continue;
+          if (!tab.disk) updateTab(id, { disk: stamp });
+          else if (stamp === tab.disk || stamp === tab.diskConflict) continue;
+          else if (tab.dirty) updateTab(id, { diskConflict: stamp });
+          else await reloadTab(id);
+        }
+      } finally {
+        checkingDiskRef.current = false;
+      }
+    },
+    [reloadTab, updateTab],
+  );
+
+  // Checked on a timer because change events don't work on network drives
+  useEffect(() => {
+    if (!ready || !isTauri()) return;
+    const checkAll = () => checkDisk({ all: true });
+    checkAll();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") checkDisk();
+    }, 2000);
+    window.addEventListener("focus", checkAll);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", checkAll);
+    };
+  }, [ready, checkDisk]);
+
+  // ---- Drop files from Explorer onto the window
+  useEffect(() => {
+    if (!isTauri()) return;
+    // Dragging a picture or text inside a note also counts as a drag here
+    let internal = false;
+    const isFileDrag = (e) =>
+      !internal && [...(e.dataTransfer?.types || [])].includes("Files");
+    const onStart = () => {
+      internal = true;
+    };
+    const onEnd = () => {
+      internal = false;
+    };
+    const onOver = (e) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = "copy";
+      setFileDrag(true);
+    };
+    const onLeave = (e) => {
+      if (!e.relatedTarget) setFileDrag(false);
+    };
+    const onDrop = (e) => {
+      setFileDrag(false);
+      if (!isFileDrag(e)) {
+        internal = false;
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      // Rust gets the paths and answers with "open-files" (see desktop.rs)
+      // Must be a string: Tauri's own listener fails on anything else, and then
+      // ours never runs. (It logs a harmless "JSON error" for this one.)
+      const files = [...e.dataTransfer.files];
+      if (files.length) {
+        window.chrome?.webview?.postMessageWithAdditionalObjects?.("noteeasy-drop", files);
+      }
+    };
+    const events = [
+      ["dragstart", onStart],
+      ["dragend", onEnd],
+      ["dragenter", onOver],
+      ["dragover", onOver],
+      ["dragleave", onLeave],
+      ["drop", onDrop],
+    ];
+    events.forEach(([name, fn]) => window.addEventListener(name, fn, true));
+    return () => events.forEach(([name, fn]) => window.removeEventListener(name, fn, true));
+  }, []);
+
+  const exportActive = useCallback(
+    async (kind) => {
+      const html = flushActiveHtml();
+      const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
+      if (!tab) return;
+      let contentHtml = html ?? tab.contentHtml;
+      const plain = htmlToPlainText(contentHtml);
+      if (tab.mdSource) contentHtml = markdownToHtml(plain).html;
+      const target = await pickExportPath(
+        suggestedSaveName(tab, plain).replace(/\.[^.\\/]+$/, "") + `.${kind}`,
+        kind,
+      );
+      if (!target) return;
+      const title = titleFromPath(target).replace(/\.[^.]+$/, "");
+      try {
+        await (kind === "pdf" ? exportPdf : exportHtml)(target, {
+          contentHtml,
+          title,
+          docPath: tab.path,
+          docStyles: tab.docStyles,
+          fontFamily,
+          fontSize,
+          spaced: isMarkdownPath(tab.path),
+        });
+        setNotice({
+          text: `Exported ${titleFromPath(target)}`,
+          actions: [
+            {
+              label: "Show in folder",
+              onClick: () => {
+                revealItemInDir(target).catch(() => {});
+                setNotice(null);
+              },
+            },
+          ],
+        });
+      } catch (err) {
+        await showInfo(`Couldn't export ${titleFromPath(target)}.\n\n${err?.message || err}`);
+      }
+    },
+    [flushActiveHtml, fontFamily, fontSize],
+  );
+
+  // Messages clear themselves
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 8000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  // The link bar belongs to the note it was opened on
+  useEffect(() => setLinkEdit(null), [activeId]);
+
+  const refreshHeadings = useCallback(() => {
+    const next = editorRef.current?.getHeadings?.() ?? [];
+    setHeadings((prev) =>
+      prev.length === next.length &&
+      prev.every((h, i) => h.text === next[i].text && h.level === next[i].level)
+        ? prev
+        : next,
+    );
   }, []);
 
   const openFile = useCallback(async () => {
@@ -632,8 +898,9 @@ export default function App() {
       const stats = countTextStats(text);
       setWords(stats.words);
       setCharacters(stats.characters);
+      refreshHeadings();
     },
-    [updateTab],
+    [updateTab, refreshHeadings],
   );
 
   // Refresh counts when switching tabs
@@ -647,9 +914,10 @@ export default function App() {
         setWords(stats.words);
         setCharacters(stats.characters);
       }
+      refreshHeadings();
     }, 0);
     return () => clearTimeout(t);
-  }, [ready, activeTab?.id]);
+  }, [ready, activeTab?.id, activeTab?.path, activeTab?.mdSource, activeTab?.disk, refreshHeadings]);
 
   const handleAction = useCallback(
     async (action, payload) => {
@@ -813,6 +1081,47 @@ export default function App() {
         case "dictate":
           toggleDictationRef.current?.();
           break;
+        case "openRecent":
+          if (!(await openPath(payload))) {
+            setRecentFiles((prev) => prev.filter((p) => p !== payload));
+          }
+          break;
+        case "clearRecent":
+          setRecentFiles([]);
+          break;
+        case "exportPdf":
+          await exportActive("pdf");
+          break;
+        case "exportHtml":
+          await exportActive("html");
+          break;
+        case "spellCheck":
+          setSpellCheck((v) => !v);
+          break;
+        case "outline":
+          setOutlineOpen((v) => !v);
+          break;
+        case "taskList":
+          ed?.taskList();
+          break;
+        case "insertTable":
+          ed?.insertTable();
+          break;
+        case "tableOp":
+          ed?.tableOp(payload);
+          break;
+        case "replaceRange":
+          ed?.replaceRange(payload);
+          break;
+        case "link": {
+          const tab = tabsRef.current.find((t) => t.id === activeIdRef.current);
+          if (editorModeOf(tab) === "plain") {
+            setNotice({ text: "Plain text files can't hold links. Save as .md, .rtf or .nte first." });
+          } else {
+            setLinkEdit({ href: ed?.getLink() || "" });
+          }
+          break;
+        }
         case "markdownSource":
           toggleMarkdownSource();
           break;
@@ -820,7 +1129,7 @@ export default function App() {
           break;
       }
     },
-    [newTab, openFile, persistSession, saveTab, updateTab, lockHighlightUi, toggleMarkdownSource],
+    [newTab, openFile, openPath, exportActive, persistSession, saveTab, updateTab, lockHighlightUi, toggleMarkdownSource],
   );
 
   // Keyboard shortcuts
@@ -831,6 +1140,15 @@ export default function App() {
       if (ctrl && key === "n") {
         e.preventDefault();
         handleAction("new");
+      } else if (ctrl && e.shiftKey && key === "o") {
+        e.preventDefault();
+        handleAction("outline");
+      } else if (ctrl && !e.shiftKey && key === "k") {
+        e.preventDefault();
+        handleAction("link");
+      } else if (e.key === "F7") {
+        e.preventDefault();
+        handleAction("spellCheck");
       } else if (ctrl && key === "o") {
         e.preventDefault();
         handleAction("open");
@@ -889,16 +1207,11 @@ export default function App() {
     return <div className={`app${darkMode ? " dark" : ""}`} />;
   }
 
-  const editorMode = isMarkdownPath(activeTab.path)
-    ? activeTab.mdSource
-      ? "source"
-      : "markdown"
-    : !activeTab.path || isRichNotePath(activeTab.path) || isRtfPath(activeTab.path)
-      ? "rich"
-      : "plain";
+  const editorMode = editorModeOf(activeTab);
+  const canInsert = editorMode !== "plain";
 
   return (
-    <div className={`app${darkMode ? " dark" : ""}`}>
+    <div className={`app${darkMode ? " dark" : ""}${fileDrag ? " file-drag" : ""}`}>
       <TabBar
         tabs={tabs}
         activeId={activeTab.id}
@@ -924,6 +1237,8 @@ export default function App() {
         darkMode={darkMode}
         dictating={dictating}
         findOpen={!!findMode}
+        canInsert={canInsert}
+        recentFiles={recentFiles}
         textColorInputRef={textColorInputRef}
         highlightColorInputRef={highlightColorInputRef}
       />
@@ -980,6 +1295,24 @@ export default function App() {
         }}
         status={findStatus}
       />
+      {linkEdit && (
+        <LinkBar
+          href={linkEdit.href}
+          error={linkEdit.error}
+          onApply={(value) => {
+            if (editorRef.current?.setLink(value)) setLinkEdit(null);
+            else setLinkEdit((l) => ({ ...l, error: value.trim() ? "That link can't be used" : "Enter a link" }));
+          }}
+          onRemove={() => {
+            editorRef.current?.removeLink();
+            setLinkEdit(null);
+          }}
+          onClose={() => {
+            setLinkEdit(null);
+            editorRef.current?.focus();
+          }}
+        />
+      )}
       <DictationBar
         listening={dictating}
         activity={dictActivity}
@@ -990,10 +1323,13 @@ export default function App() {
         onStop={stopDictation}
         onDismiss={() => setDictError(null)}
       />
+      <div className="editor-row">
       <NotepadEditor
         key={`${activeTab.id}:${editorMode}`}
         ref={editorRef}
         mode={editorMode}
+        docPath={activeTab.path}
+        spellCheck={spellCheck}
         contentHtml={activeTab.contentHtml}
         fontFamily={fontFamily}
         baseFontSize={displayFontSize}
@@ -1005,8 +1341,39 @@ export default function App() {
           setColumn(col);
         }}
         onActiveFormatsChange={onActiveFormatsChange}
-        onContextMenu={(pos) => setCtxMenu(pos)}
+        onContextMenu={async (pos) => {
+          let spelling = null;
+          if (spellCheck && pos.word) {
+            const suggestions = await invoke("spell_suggest", { word: pos.word.text }).catch(
+              () => null,
+            );
+            if (suggestions) spelling = { ...pos.word, suggestions };
+          }
+          setCtxMenu({ ...pos, spelling });
+        }}
       />
+      {outlineOpen && (
+        <Outline
+          headings={headings}
+          onJump={(i) => editorRef.current?.jumpToHeading(i)}
+        />
+      )}
+      </div>
+      {activeTab.diskConflict && (
+        <NoticeBar
+          text={`${activeTab.title} was changed by another app. You have unsaved edits.`}
+          actions={[
+            { label: "Load new version", onClick: () => reloadTab(activeTab.id, { force: true }) },
+            {
+              label: "Keep mine",
+              primary: true,
+              onClick: () =>
+                updateTab(activeTab.id, { disk: activeTab.diskConflict, diskConflict: null }),
+            },
+          ]}
+        />
+      )}
+      {notice && <NoticeBar text={notice.text} actions={notice.actions} />}
       <UpdateBanner
         manualCheckToken={updateCheckToken}
         onBeforeInstall={async () => {
@@ -1028,6 +1395,8 @@ export default function App() {
             : null
         }
         onToggleMarkdown={() => handleAction("markdownSource")}
+        outline={outlineOpen ? "open" : headings.length ? "closed" : null}
+        onToggleOutline={() => handleAction("outline")}
         visible={statusBar}
         words={words}
         characters={characters}
@@ -1041,6 +1410,11 @@ export default function App() {
           active={activeFormats}
           selectionFrom={ctxMenu.selectionFrom}
           selectionTo={ctxMenu.selectionTo}
+          spelling={ctxMenu.spelling}
+          spellCheck={spellCheck}
+          inTable={ctxMenu.inTable}
+          onLink={ctxMenu.onLink}
+          canInsert={canInsert}
           onAction={handleAction}
           onClose={() => setCtxMenu(null)}
           onCustomHighlight={(anchorEl) => {
@@ -1066,4 +1440,10 @@ export default function App() {
       )}
     </div>
   );
+}
+
+/** "plain" (.txt), "rich" (untitled/.nte/.rtf), "markdown", or "source" (raw markdown). */
+function editorModeOf(tab) {
+  if (isMarkdownPath(tab?.path)) return tab.mdSource ? "source" : "markdown";
+  return !tab?.path || isRichNotePath(tab.path) || isRtfPath(tab.path) ? "rich" : "plain";
 }
